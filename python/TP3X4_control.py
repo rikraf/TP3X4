@@ -4,6 +4,7 @@
 #v05: Added whichASIC in RM and some other commands
 #     Removed data reception from RM
 #v06: Added DAC scan file write, change filenames
+#v07: Made RM work Oct 29, 2021
 
 import time
 import datetime
@@ -496,7 +497,7 @@ if(no_science_bind == 0):
     except socket.error as msg :
         print ('Failed to create socket. Error Code : ' + str(msg[0]) + ' Message ' + msg[1])
         sys.exit()    
-    sci_sock.settimeout(0.1)
+    sci_sock.settimeout(0.5)
 
 
 #Need to "bind" socket to MY_UDP_PORT since the KCU105 will respond to this port.  So host will send from MY_UDP_PORT, 
@@ -924,47 +925,68 @@ while True:
 
         #print(PCR_val_rev)
         num_good_PCRs = 0
+        num_px_mx_read = 0
         packet_count = 0
-        for column in range(256):
-            print("Column ", column, "\r",end='')
-            cmd_payload = bytearray(196)
-            cmd_payload[0] = 0x60
-            cmd_payload[1] = column
-            cmd_payload[2] = chip
-            sendit(cmd_payload)
-            time.sleep(.001)
-            # try:
-                # OK = 1
-                # reply = sock.recvfrom(bytes_in_science_payload)
-            # except:
-                # print ("no reply")
-                # OK=0
-            # if OK:
-                # numbytes = len(reply[0])
-                # if numbytes == bytes_in_science_payload:
-                    # print ("Bytes Received = " + str(numbytes))
-                    # bytesback = reply[0]
-                    # continue
-                
-                # numresp = int((numbytes-2)/6)
-                # for n in range (numresp):
-                    # resp = 0
-                    # for m in range(7,1,-1):
-                        # resp = resp<<8
-                        # resp = resp | (bytesback[6*n + m])
-                    # #print(n, hex(resp))
-                    # if (resp & 0xf00000000000) == 0x900000000000:
-                        # #it's a pixel value
-                        # if ((resp>>14) & 0x3f) != PCR_val:
-                            # pixadd = (resp>>28) &0xffff
-                            # this_PCR = (resp>>14) & 0x3f
-                            # print("PCR mismatch: Global PCR = ", hex(PCR_val), " this one = ",hex(this_PCR),end='')
-                            # a = pixadd_2_colrow(pixadd)
-                            # print("  Column ", a[0], " Row ", a[1])
-                        # else: num_good_PCRs+=1
-                    # #else: print(hex(resp))
+        #The science packets contain 1492 responses of 6B each.  Each column request causes the ASIC to transmit 256 responses, 
+        #  so 1536B.  So it takes 6 column requests to fill up one UDP packet.  We'll request 6 columns, then process two UDP packets
+        #  then repeat til we have them all
+        #Need to flush out old science data first
+        flush_sci_buf()
+        #Loop through an extra time, but don't send out the commands the last time
+        for loopcount in range(44):         
+            for n in range(6):
+                if loopcount<43:
+                    column = loopcount*6+n
+                    if (loopcount == 42) & (n == 4): break
+                    print("Column ", column, "\r",end='')
+                    cmd_payload = bytearray(196)
+                    cmd_payload[0] = 0x60
+                    cmd_payload[1] = column
+                    cmd_payload[2] = chip
+                    sendit(cmd_payload)
+                    time.sleep(.002)
+            #print(loopcount)
+            #This is kludgy but it works
+            if loopcount == 43: time.sleep(0.5)
+            for sci_pkt_count in range(3):
+                try:
+                    OK = 1
+                    reply = sci_sock.recvfrom(bytes_in_science_payload)
+                except:
+                    print ("no reply")
+                    OK=0
+                if OK:
+                    numbytes = len(reply[0])
+                    if numbytes == bytes_in_science_payload:
+                        #print ("Bytes Received = " + str(numbytes))
+                        bytesback = reply[0]
+                        #We only want science packets from the selected chip
+                        if ((bytesback[1]>>6) != chip):
+                            sci_pkt_count -= 1
+                        else:
+                            serno = (((bytesback[1]<<8) + bytesback[0]) & 0x3fff)
+                            print("Sci Pkt Serno = ", hex(serno))
+                            numresp = int((numbytes-2)/6)
+                            for n in range (numresp):
+                                resp = 0
+                                for m in range(11,5,-1):
+                                    resp = resp<<8
+                                    resp = resp | (bytesback[6*n + m])
+                                #print(n, hex(resp))
+                                if (resp & 0xf00000000000) == 0x900000000000:
+                                    num_px_mx_read += 1
+                                    #it's a pixel matrix value
+                                    if ((resp>>14) & 0x3f) != PCR_val:
+                                        pixadd = (resp>>28) &0xffff
+                                        this_PCR = (resp>>14) & 0x3f
+                                        print("PCR mismatch: Global PCR = ", hex(PCR_val), " this one = ",hex(this_PCR),end='')
+                                        a = pixadd_2_colrow(pixadd)
+                                        print("  Column ", a[0], " Row ", a[1])
+                                    else: num_good_PCRs+=1
+                                #else: print(hex(resp))
         
-        # print("# Good PCR Compares= ", num_good_PCRs)
+        print("# Good PCR Compares= ", num_good_PCRs)
+        print("Pixel matrix values read = ", num_px_mx_read)
         #restore the GENCONFIGREG
         send_periph_reg(chip, 0x30, GeneralConfig)
 
