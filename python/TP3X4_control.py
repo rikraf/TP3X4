@@ -5,6 +5,7 @@
 #     Removed data reception from RM
 #v06: Added DAC scan file write, change filenames
 #v07: Made RM work Oct 29, 2021
+#v08: Implemented WMF, write matrix fast command
 
 import time
 import datetime
@@ -415,6 +416,87 @@ def send_matrix(chip, fhand, send_data):
             print("Column ", column, "\r",end='')
             sendit(cmd_payload)
         print("Done Write Matrix")
+
+def send_matrix_fast(fhand, send_data):
+    global PCR_val
+    global GeneralConfig
+    testbitcol = 0
+    testbitrow = 0
+    pixthresh = 0
+    for line in fhand:
+        if debug_print == 1:print (line)
+        if line.startswith("*"): continue
+        #strip off the comment
+        strippedline = line.split('*')[0]
+        #Split the tag field from the cs value field
+        fields = strippedline.split("=")
+        if len(fields) !=2: continue
+        tag = fields[0].strip()
+        val = int(fields[1],0)
+        if (tag == "TESTPIXCOL"): testbitcol = val
+        if (tag == "TESTPIXROW"): testbitrow = val
+        if (tag == "PIXTHRESH"): pixthresh = val
+        if (tag == "GENCONFIGREG"):GeneralConfig = val
+        if (tag == "MASKBIT"): MaskBit = val
+        if (tag == "TESTBIT"): TestBit = val
+    #We need to figure out which test_bit to set in the 1536-bit stream for
+    #  the given column
+    #Since the bottom pixel is defined as 0, but the PCR of pixel 255 is sent out first,
+    # need to reverse the row number
+    #testbitrow_rev = 255- testbitrow
+    #The bytes go out in the reverse order: the first byte in the packet is PCR[1535:1528], so
+    # need to reverse the order
+    whichbyte = 191 - int((testbitrow * 6 + 5)/8)
+    whichbit = (testbitrow * 6 + 5) % 8
+    bitmask = 1<<whichbit
+    #print(hex(whichbyte),hex(bitmask))
+    if pixthresh > 15: pixthresh = 15
+    if pixthresh < 0 : pixthresh = 0
+    #There's a 6-bit field repeated 256 times to make a 192B array
+    #A three-byte pattern is repeated 64 times
+    #The field (PCR, pixel control reg) is:
+    #  [5]: test bit, 1 to enable
+    #  [4:1] pixel threshold, bit-reversed
+    #  [0]: mask bit; set these all to 1
+    pixthresh_rev = reverse_bits(pixthresh,4)
+    if MaskBit == 1: PCR_val = pixthresh_rev<<1 | 1
+    else: PCR_val = pixthresh_rev<<1 
+    if TestBit: PCR_val |= 0x20
+    #print("PCR val = ", hex(PCR_val))
+    #byte2 = ((pixthresh_rev<<3) | (pixthresh_rev>>3)) & 0xff
+    #byte1 = ((pixthresh_rev<<5) | (pixthresh_rev>>1)) & 0xff
+    #byte0 = ((pixthresh_rev<<7) | (pixthresh_rev<<1)) & 0xff
+    byte2 = ((PCR_val<<2) | (PCR_val>>4)) & 0xff
+    byte1 = ((PCR_val<<4) | (PCR_val>>2)) & 0xff
+    byte0 = ((PCR_val<<6) | (PCR_val<<0)) & 0xff
+    #print(hex(byte0),hex(byte1),hex(byte2))
+    #print(pixthresh,pixthresh_rev,byte2,byte1,byte0)
+    #We'll send 32 "set_32_mx_cols" packets
+    if send_data:
+        cmd_payload = bytearray(6148)
+        for packet in range(32):
+            for n in range(len(cmd_payload)): cmd_payload[n]=0
+            cmd_payload[0] = 0x21
+            cmd_payload[1] = 8*packet
+            for col in range(8):
+                column = 8*packet + col
+                for chip in range(4):
+                    for i in range(64):
+                        cmd_payload[4+3*i + 192*(4*col + chip)] = byte2
+                        cmd_payload[5+3*i + 192*(4*col + chip)] = byte1
+                        cmd_payload[6+3*i + 192*(4*col + chip)] = byte0
+                    if column == testbitcol:
+                        #The 192 bytes of PCR data are offset by 4 in the cmd_payload array
+                        #We want to set the MSbit (test) of the 6-bit PCR for that pixel
+                        if (TestBit == 0): cmd_payload[whichbyte+4 + 192*(4*col + chip)] = cmd_payload[whichbyte+4 + 192*(4*col + chip)] | bitmask
+                        else:cmd_payload[whichbyte+4 + 192*(4*col + chip)] = cmd_payload[whichbyte+4 + 192*(4*col + chip)] & ~bitmask
+                        #print(hex(whichbyte),hex(cmd_payload[whichbyte+4]))
+            print("packet ", packet, "\r",end='')
+            sendit(cmd_payload)
+            #time.sleep(0.1)
+        print("Done Write Matrix")
+
+
 #transform the 16b address returned by the ASIC to a 2-element list: col, row
 def pixadd_2_colrow(pixadd):
     pix = pixadd & 0x7
@@ -534,6 +616,7 @@ while True:
     "R" to reset the hardware (ASIC, FIFOs, MAC),
     "RS" to send reset_sequential command to ASIC,
     "WM" to write entire pixel matrix,
+    "WMF" to write entire pixel matrix quickly,
     "RM" to read the entire pixel matrix,
     "WS" to set up the shutter RAM,
     "ST" to issue a soft trigger,
@@ -585,10 +668,22 @@ while True:
             time.sleep(1)
             
             #Reset the readout logic- need to do this before any readback
-            cmd_payload = bytearray(196)
-            cmd_payload[0] = 0x80
-            sendit(cmd_payload)
+
+        # print("Writing Matrix, all chips")
+        # try:
+            # fhand = open(configfilename)
+        # except Exception as e:
+            # print (e)
+            # continue
+        # send_matrix_fast(fhand, 1)
+        # fhand.close()
+        # time.sleep(1)
+        #Reset the readout logic- need to do this before any readback
+        cmd_payload = bytearray(196)
+        cmd_payload[0] = 0x80
+        sendit(cmd_payload)
         
+        time.sleep(1)
         #Now we need to do a phset for each chip
         #Get the clock freq from the config file
         try:
@@ -620,7 +715,7 @@ while True:
         for n in range(4):
             print("Adjusting phase, chip  " + (str(n)))
             phset(n, first_setting, step_size, num_steps)
-            time.sleep(1)
+            time.sleep(.2)
             
             
         
@@ -703,6 +798,18 @@ while True:
             print (e)
             continue
         send_matrix(chip, fhand, 1)
+        fhand.close()
+        #Reset the readout logic- need to do this before any readback
+        cmd_payload = bytearray(196)
+        cmd_payload[0] = 0x80
+        sendit(cmd_payload)
+    elif inp == 'WMF':
+        try:
+            fhand = open(configfilename)
+        except Exception as e:
+            print (e)
+            continue
+        send_matrix_fast(fhand, 1)
         fhand.close()
         #Reset the readout logic- need to do this before any readback
         cmd_payload = bytearray(196)
@@ -1076,3 +1183,8 @@ while True:
         inp1 = input("which chip (0-3)?")
         chip = int(inp1)
         phset(chip, first_setting, step_size, num_steps)
+    elif inp == 'X':
+        cmd_payload = bytearray(6148)
+        for n in range(len(cmd_payload)): cmd_payload[n]=0
+        sendit(cmd_payload)
+        
