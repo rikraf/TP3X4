@@ -6,6 +6,10 @@
 #v06: Added DAC scan file write, change filenames
 #v07: Made RM work Oct 29, 2021
 #v08: Implemented WMF, write matrix fast command
+#v09: Made separate RA, RF commands
+#v10: Changed WMF to send 64 3k packets instead of 32 6k ones
+#        Changed SETALL to use WMF
+#        Turned off shutter during RM
 
 import time
 import datetime
@@ -471,15 +475,15 @@ def send_matrix_fast(fhand, send_data):
     byte0 = ((PCR_val<<6) | (PCR_val<<0)) & 0xff
     #print(hex(byte0),hex(byte1),hex(byte2))
     #print(pixthresh,pixthresh_rev,byte2,byte1,byte0)
-    #We'll send 32 "set_32_mx_cols" packets
+    #We'll send 64 "set_16_mx_cols" packets
     if send_data:
-        cmd_payload = bytearray(6148)
-        for packet in range(32):
+        cmd_payload = bytearray(3076)
+        for packet in range(64):
             for n in range(len(cmd_payload)): cmd_payload[n]=0
             cmd_payload[0] = 0x21
-            cmd_payload[1] = 8*packet
-            for col in range(8):
-                column = 8*packet + col
+            cmd_payload[1] = 4*packet
+            for col in range(4):
+                column = 4*packet + col
                 for chip in range(4):
                     for i in range(64):
                         cmd_payload[4+3*i + 192*(4*col + chip)] = byte2
@@ -613,7 +617,8 @@ while True:
     "WP" to write all periphery registers,
     "RP" to read back ASIC periph data,
     "CT" to set column test pulse register (CTPR)
-    "R" to reset the hardware (ASIC, FIFOs, MAC),
+    "RA" to hard-reset the ASICs,
+    "RF" to reset the data FIFOs (DON"T DO THIS RIGHT AFTER AN RA; ASICs NEED TO BE SET UP BEFORE RF (do WP first),
     "RS" to send reset_sequential command to ASIC,
     "WM" to write entire pixel matrix,
     "WMF" to write entire pixel matrix quickly,
@@ -655,29 +660,28 @@ while True:
                 continue
             send_tp3_params(n,fhand, 1)
             fhand.close()
-            time.sleep(1)
+            time.sleep(.1)
             
-            print("Writing Matrix Chip " + (str(n)))
-            try:
-                fhand = open(configfilename)
-            except Exception as e:
-                print (e)
-                continue
-            send_matrix(n, fhand, 1)
-            fhand.close()
-            time.sleep(1)
+            # print("Writing Matrix Chip " + (str(n)))
+            # try:
+                # fhand = open(configfilename)
+            # except Exception as e:
+                # print (e)
+                # continue
+            # send_matrix(n, fhand, 1)
+            # fhand.close()
+            # time.sleep(1)
             
-            #Reset the readout logic- need to do this before any readback
 
-        # print("Writing Matrix, all chips")
-        # try:
-            # fhand = open(configfilename)
-        # except Exception as e:
-            # print (e)
-            # continue
-        # send_matrix_fast(fhand, 1)
-        # fhand.close()
-        # time.sleep(1)
+        print("Writing Matrix, all chips")
+        try:
+            fhand = open(configfilename)
+        except Exception as e:
+            print (e)
+            continue
+        send_matrix_fast(fhand, 1)
+        fhand.close()
+        time.sleep(1)
         #Reset the readout logic- need to do this before any readback
         cmd_payload = bytearray(196)
         cmd_payload[0] = 0x80
@@ -815,9 +819,13 @@ while True:
         cmd_payload = bytearray(196)
         cmd_payload[0] = 0x80
         sendit(cmd_payload)
-    elif inp == 'R':
+    elif inp == 'RA':
         cmd_payload = bytearray(196)
         cmd_payload[0] = 0x81
+        sendit(cmd_payload)
+    elif inp == 'RF':
+        cmd_payload = bytearray(196)
+        cmd_payload[0] = 0x82
         sendit(cmd_payload)
     elif inp == 'RS':
         cmd_payload = bytearray(196)
@@ -878,7 +886,11 @@ while True:
         cmd_payload[5] =0
         sendit(cmd_payload)
         time.sleep(0.1)
-        
+        #And dump the data ib the fifos
+        cmd_payload = bytearray(196)
+        cmd_payload[0] = 0x82
+        sendit(cmd_payload)
+
         #Get the parameters from the config file, so we can compare with the read-back values
         try:
             fhand = open(configfilename)
@@ -1011,6 +1023,19 @@ while True:
         fhand.close()
 
     elif inp == 'RM':
+        #When reading back the matrix, must turn off the shutter, else ASIC will be spewing out data during the readback
+        cmd_payload = bytearray(1028)
+        cmd_payload[0] = 0x50
+        cmd_payload[2] = 0
+        cmd_payload[4] = 0
+        cmd_payload[5] =0
+        sendit(cmd_payload)
+        time.sleep(0.1)
+        #And dump the data ib the fifos
+        cmd_payload = bytearray(196)
+        cmd_payload[0] = 0x82
+        sendit(cmd_payload)
+
         inp1 = input("which chip (0-3)?")
         chip = int(inp1)
         #Get the PCR value and the GENCONFIGREG
@@ -1096,6 +1121,15 @@ while True:
         print("Pixel matrix values read = ", num_px_mx_read)
         #restore the GENCONFIGREG
         send_periph_reg(chip, 0x30, GeneralConfig)
+        #restore the shutter settings
+        #time.sleep(3)
+        try:
+            fhand = open(configfilename)
+        except Exception as e:
+            print (e)
+            continue
+        send_shutter_RAM(fhand)
+        fhand.close()
 
     elif inp == 'SCAN':
         fhand_log = open(dacscan_filename, 'w')
@@ -1184,7 +1218,7 @@ while True:
         chip = int(inp1)
         phset(chip, first_setting, step_size, num_steps)
     elif inp == 'X':
-        cmd_payload = bytearray(6148)
+        cmd_payload = bytearray(5900)
         for n in range(len(cmd_payload)): cmd_payload[n]=0
         sendit(cmd_payload)
         
