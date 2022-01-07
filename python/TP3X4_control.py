@@ -10,6 +10,7 @@
 #v10: Changed WMF to send 64 3k packets instead of 32 6k ones
 #        Changed SETALL to use WMF
 #        Turned off shutter during RM
+#v11: Added support for new frame-based data readout
 
 import time
 import datetime
@@ -22,6 +23,9 @@ import os
 #Set this to 1 to stop program from binding to Science port (so that we can run the science acq in another window
 # Commands expecting a response won't work with this set
 no_science_bind = 0
+
+#The 128-bit token-select field, used in the ReadPixelMatrixSequential cpmmand
+token_select = 0x40000000000000000000000000000000
 
 #Why the double backslashes here??
 configfilename = ".\\config\\tp3x4_config.txt"
@@ -628,7 +632,8 @@ while True:
     "SCAN" to do a DAC scan and report back the data
     "PH" to manually adjust the receive clock phase,
     "PHSET" to automatically tune the receive clock phase,
-    "S" to switch to science mode,
+    "SD" to switch to science mode, data driven,
+    "SF" to switch to science mode, fram based,
     "C" to switch to command mode,
     or "q" to quit\n\r''')
     if inp == 'q':
@@ -831,10 +836,21 @@ while True:
         cmd_payload = bytearray(196)
         cmd_payload[0] = 0x80
         sendit(cmd_payload)
-    elif inp == 'S':
+    elif inp == 'SD':
         cmd_payload = bytearray(196)
         cmd_payload[0] = 0xe0
         cmd_payload[4] = 0x01
+        sendit(cmd_payload)
+    elif inp == 'SF':
+        cmd_payload = bytearray(196)
+        cmd_payload[0] = 0xe0
+        cmd_payload[4] = 0x02
+        temp = token_select
+        for n in range(16):
+            this_byte = temp>>120
+            print(this_byte)
+            cmd_payload[8+n] = this_byte
+            temp = (temp<<8) & 0xffffffffffffffffffffffffffffffff
         sendit(cmd_payload)
     elif inp == 'C':
         cmd_payload = bytearray(196)
