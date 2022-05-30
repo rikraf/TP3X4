@@ -11,6 +11,7 @@
 #        Changed SETALL to use WMF
 #        Turned off shutter during RM
 #v11: Added support for new frame-based data readout
+#v12: Added support for the settable max_UDP interval
 
 import time
 import datetime
@@ -26,6 +27,8 @@ no_science_bind = 0
 
 #The 128-bit token-select field, used in the ReadPixelMatrixSequential cpmmand
 token_select = 0x40000000000000000000000000000000
+#token_select = 0x40123456789abcdef0123456789abcde
+
 
 #Why the double backslashes here??
 configfilename = ".\\config\\tp3x4_config.txt"
@@ -87,21 +90,6 @@ MaskBit = -1
 TestBit = -1
 #Read the local reg values from config file into this array
 local_regs = [0] * 32
-# U25_REG1 = 0
-# U25_REG4 = 0
-# U25_REG5 = 0
-# U25_REG6 = 0
-# U25_REG7 = 0
-# U26_REG1 = 0
-# U26_REG4 = 0
-# U26_REG5 = 0
-# U26_REG6 = 0
-# U26_REG7 = 0
-# FE_DAC0 = 0x100
-# FE_DAC1 = 0x100
-# FE_DAC2 = 0x300
-# FE_DAC3 = 0x3ff
-# PLL_MON_SEL = 0
 
 
 
@@ -166,6 +154,7 @@ def send_local_regs():
     for n in range(32):
         cmd_payload[2*n+4] = local_regs[n] & 0xff
         cmd_payload[2*n+5] = local_regs[n] >> 8
+        #print(n, cmd_payload[2*n+4], cmd_payload[2*n+5])
     sendit(cmd_payload)
     
 
@@ -210,10 +199,12 @@ def send_tp3_params(chip, fhand, send_data):
         if (tag =="U26_REG6"): local_regs[12] = val
         if (tag =="U26_REG7"): local_regs[13] = val
         if (tag =="PLL_MON_SEL"): local_regs[14] = val
-        if (tag =="FAKE_RATE_0 "): local_regs[15] = val
-        if (tag =="FAKE_RATE_1 "): local_regs[16] = val
-        if (tag =="FAKE_RATE_2 "): local_regs[17] = val
-        if (tag =="FAKE_RATE_3 "): local_regs[18] = val
+        if (tag =="FAKE_RATE_0"): local_regs[15] = val
+        if (tag =="FAKE_RATE_1"): local_regs[16] = val
+        if (tag =="FAKE_RATE_2"): local_regs[17] = val
+        if (tag =="FAKE_RATE_3"): local_regs[18] = val
+        if (tag =="MAX_UDP_INT"): local_regs[19] = val
+        #print(val)
         if (tag == "SENSDACSEL"):
             if (send_data):send_periph_reg(chip, 0x0,val)
         if (tag == "EXTDACSEL"):
