@@ -33,8 +33,8 @@ MASKBIT = 0
 TESTBIT = 0
 
 *Invert one of the test_bits
-TESTPIXCOL = 22
-TESTPIXROW = 211
+TESTPIXCOL = 52
+TESTPIXROW = 111
 
 *End Pixel matrix params
 
@@ -88,7 +88,7 @@ PIXMODE = 0
 *GRAYCOUNT 0 = off, 1 = on
 GRAYCOUNT = 1
 *TPENABLE 0 = off, 1 = on
-TPENABLE = 1
+TPENABLE = 0
 *FASTLO 0 = off, 1 = on
 FASTLO = 1
 *TESTPULSEIN 0 = analog, 1 = digital
@@ -134,11 +134,11 @@ DACVAL_2 = 8   *IBPREAMPOFF
 DACVAL_3 = 128 *VPREAMPNCAS-
 DACVAL_4 = 128 *IBIASKRUM
 DACVAL_5 = 128 *VFBK 
-*DACVAL_6 = 371 *VTHRFINE 
-*DACVAL_7 = 6   *VTHRCOARSE
+DACVAL_6 = 0 *VTHRFINE 
+DACVAL_7 = 0   *VTHRCOARSE
 
-DACVAL_7 = 6   *VTHRCOARSE
-DACVAL_6 = 320 *VTHRFINE 
+*DACVAL_7 = 6   *VTHRCOARSE
+*DACVAL_6 = 320 *VTHRFINE 
 
 
 DACVAL_9 = 8   *IBIASDISCS1OFF
@@ -157,17 +157,19 @@ DACVAL_18 = 128 *PLLVCNTRL
 * bit 1  soft_trigger
 * bit 2  force shutter high
 * bit 3  force shutter low
+
+
 SHUTTERMODE = 1
 *Begin Shutter Values
 *Can have up to 256 of each WAIT and OPEN, 16b values, in 100ns steps
 *Minimum value for WAIT is 2
-WAIT_0 = 10
-WAIT_1 = 100
+WAIT_0 = 2
+WAIT_1 = 500
 WAIT_2 = 200
 WAIT_3 = 400
-OPEN_0 = 100
-OPEN_1 = 200
-OPEN_2 = 400
+OPEN_0 = 160
+OPEN_1 = 100
+OPEN_2 = 0
 OPEN_3 = 800
 
 *Local registers
@@ -191,7 +193,8 @@ FAKE_RATE_0 = 0
 FAKE_RATE_1 = 0
 FAKE_RATE_2 = 0
 FAKE_RATE_3 = 0
-PLL_MON_SEL = 0
+PLL_MON_SEL = 3
+MAX_UDP_INT = 255
 
 
 
