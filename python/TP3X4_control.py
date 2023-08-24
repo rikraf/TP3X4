@@ -12,6 +12,9 @@
 #        Turned off shutter during RM
 #v11: Added support for new frame-based data readout
 #v12: Added support for the settable max_UDP interval
+#v13: Fixed PH command, only works with MB software after v45.  7/17/23
+#v14: 8/23/23:     global shutter_mode
+
 
 import time
 import datetime
@@ -44,7 +47,7 @@ debug_print = 0
 RP_debug_print = 0
 
 #Send to broadcast address
-KCU105_IP_PORT = "192.168.3.255"
+#KCU105_IP_PORT = "192.168.3.255"
 #KC705 expects commands on this port
 KCU105_CMD_PORT= 60002
 
@@ -70,10 +73,10 @@ DAC1 = 0x200  #VCM for LVDS receivers
 testpoints = 1
 
 #Set to 1 for ext trigger
-shutter_mode = 1
-
+global shutter_mode
+shutter_mode = 0
 #This global variable will be set to 1 when send_shutter_ram is called to do a soft trigger
-soft_trigger = 0
+#soft_trigger = 0
 
 #Arrays to store the commanded values for DACs
 commanded_DAC_vals = []
@@ -131,7 +134,7 @@ def flush_sci_buf():
     return
     
 def sendit(payload):
-    sock.sendto(bytes(payload), (KCU105_IP_PORT, KCU105_CMD_PORT))
+    sock.sendto(bytes(payload), (KCU105_IP_ADDR, KCU105_CMD_PORT))
     time.sleep(.005)
     if debug_print: print (payload)
     
@@ -288,6 +291,7 @@ def send_CTPR(chip, fhand):
             cmd_payload[4 +whichbyte] = 0x80>>whichbit
             sendit(cmd_payload)
 def send_shutter_RAM(fhand):
+    global shutter_mode
     open_list = 256*[0]
     wait_list = 256*[0]
     for line in fhand:
@@ -301,8 +305,8 @@ def send_shutter_RAM(fhand):
         tag = fields[0].strip()
         val = int(fields[1],0)
         if tag =="SHUTTERMODE":
-            shutter_mode = val & ~0x2  #Don't permit permanent setting of the soft_trigger bit
-        if soft_trigger == 1: shutter_mode = 2
+            shutter_mode = val #& ~0x2  #Don't permit permanent setting of the soft_trigger bit
+        #if soft_trigger == 1: shutter_mode = 2
         if tag.startswith("WAIT"):
             fields = tag.split("_")
             index = int(fields[1])
@@ -316,6 +320,7 @@ def send_shutter_RAM(fhand):
     cmd_payload = bytearray(2052)
     cmd_payload[0] = 0x50
     cmd_payload[2] = shutter_mode
+    #print(shutter_mode)
     for i in range(256):
         cmd_payload[4+8*i] = wait_list[i]>>24
         cmd_payload[5+8*i] = (wait_list[i]>>16) & 0xff
@@ -562,6 +567,9 @@ def phset(chip, first_setting, step_size, num_steps):
 
 
 print ("Timepix3 Four-Chip Control")
+inp = input("subnet address x: 192.168,x.255 (1)")
+if inp == "": inp = "1"
+KCU105_IP_ADDR = "192.168." + inp + ".255"
 
 try :
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM) # UDP
@@ -624,7 +632,7 @@ while True:
     "PH" to manually adjust the receive clock phase,
     "PHSET" to automatically tune the receive clock phase,
     "SD" to switch to science mode, data driven,
-    "SF" to switch to science mode, fram based,
+    "SF" to switch to science mode, frame based,
     "C" to switch to command mode,
     or "q" to quit\n\r''')
     if inp == 'q':
@@ -668,6 +676,14 @@ while True:
             # fhand.close()
             # time.sleep(1)
             
+        print("Writing Shutter RAM")
+        try:
+            fhand = open(configfilename)
+        except Exception as e:
+            print (e)
+            continue
+        send_shutter_RAM(fhand)
+        fhand.close()
 
         print("Writing Matrix, all chips")
         try:
@@ -780,15 +796,26 @@ while True:
         fhand.close()
         
     elif inp == 'WP':
-        inp1 = input("which chip (0-3)?")
-        try:
-            fhand = open(configfilename)
-        except Exception as e:
-            print (e)
-            continue
-        send_tp3_params(int(inp1),fhand, 1)
+        inp1 = input("which chip (0-3), CR for all?")
+        if (inp1 == ""):
+            for n in range(4):
+                try:
+                    fhand = open(configfilename)
+                except Exception as e:
+                    print (e)
+                    continue
+                send_tp3_params(n,fhand, 1)
+                fhand.close()
+                time.sleep(0.1)
+        else:
+            try:
+                fhand = open(configfilename)
+            except Exception as e:
+                print (e)
+                continue
+            send_tp3_params(int(inp1),fhand, 1)
             
-        fhand.close()
+            fhand.close()
     elif inp == 'WM':
         inp1 = input("which chip (0-3)?")
         chip = int(inp1)
@@ -866,6 +893,7 @@ while True:
         for n in range(len(cmd_payload)): cmd_payload[n]=0
         cmd_payload[0] = 0x51
         cmd_payload[2] = shutter_mode
+        print("shutter_mode= ", shutter_mode)
         sendit(cmd_payload)
         # soft_trigger = 1
         # try:
@@ -1183,14 +1211,17 @@ while True:
         fhand_log.close()
 
     elif inp == 'PH':
+        inp1 = input("which chip (0-3)?")
+        chip = int(inp1)
         inp = input("# Steps, -32768 to +32767")
         steps = int(inp)
         cmd_payload = bytearray(196)
         for n in range(len(cmd_payload)): cmd_payload[n]=0
         cmd_payload[0] = 0xa0
         if steps<0: steps = steps + 65536    
-        cmd_payload[2] = steps & 0xff
-        cmd_payload[3] = steps >> 8
+        cmd_payload[2] = chip
+        cmd_payload[4] = steps & 0xff
+        cmd_payload[5] = steps >> 8
         sendit(cmd_payload)
         
     elif inp == 'PHSET':

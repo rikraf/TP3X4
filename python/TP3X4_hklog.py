@@ -23,7 +23,7 @@ if (sys.version_info < (3,0)):
 
 logfilename = ".\\data\\TP3X4_hklog.csv"
 #Send to hard-coded IP address
-TARGET_IP_ADD = "192.168.3.255"
+#TARGET_IP_ADD = "192.168.3.255"
 #KU105 expects commands on this port and will respond with housekeeping data to this port
 UDP_HK_PORT= 60003
 UDP_CMD_PORT= 60000
@@ -46,7 +46,10 @@ def sendit(payload):
 
 
 
-print ("Quadrant Board Data Logger")
+print ("Timepix3 4chip Housekeeping Logger")
+inp = input("subnet address x: 192.168,x.255 (1)")
+if inp == "": inp = "1"
+TARGET_IP_ADD = "192.168." + inp + ".255"
 
 try :
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM) # UDP
@@ -82,6 +85,7 @@ sendit(cmd_payload)
 
 
 print("temp1\ttemp2\ttempF\tV33\tV25\tV18\tV0A\tV0D\tV1A\tV1D\tV2A\tV2D\tV3A\tV3D\tI0A\tI0D\tI1A\tI1D\tI2A\tI2D\tI3A\tI3D\t")
+fhand.write("time,temp1,temp2,tempF,V33,V25,V18,V0A,V0D,V1A,V1D,V2A,V2D,V3A,V3D,I0A,I0D,I1A,I1D,I2A,I2D,I3A,I3D\n")
 while (1):
     reply = sock.recvfrom(BYTES_IN_HK_PKT)
     now =time.ctime().split(" ")[3]
@@ -130,9 +134,9 @@ while (1):
     V3A = val_array[34]*VREF/4096
     V3D = val_array[35]*VREF/4096
     
-    #Write the ASIC analog values to file, but don't display
-    for n in range(16):
-        fhand.write('{:2.2f},'.format(val_array[n] * VREF/4096))
+    #Write the ASIC analog values to file, but don't display- don't do this, not sure what these mean
+    #for n in range(16):
+    #    fhand.write('{:2.2f},'.format(val_array[n] * VREF/4096))
 
     #Print to screen and write to file
     print ('{:2.1f}\t'.format(temp1), end='')
